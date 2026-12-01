@@ -35,7 +35,7 @@ from app.search import progress
 from app.search.ats import board_leads, filter_leads
 from app.search.browser import browser_enabled
 from app.search.linkedin import browser_leads
-from app.search.process import SAVE_LOCK, LeadResult, process_lead
+from app.search.process import SAVE_LOCK, LeadResult, process_lead, seen_before_urls
 from app.search.sites import SITE_RULES, Lead, SiteReport, clean_url
 from app.search.web import Searcher, get_searcher
 
@@ -72,10 +72,12 @@ def discover_boards(
     searcher: Searcher | None,
     known: list[tuple[str, str]],
     part: str = "all",
+    old: Collection[str] = (),
 ) -> SiteReport:
     """公司招聘板：先用搜索找出还不认识的公司，再从公开 API 读每家公司的职位。known 是已知的 (board 名, 公司名)。
 
     part：known 只读已知的 board（不用模型）；search 只找新公司并读它们的 board；all 两样都做。
+    old：之前批次看过的网址，先拿掉再取前几个。
     """
     sid, limit = site["id"], site["max_results"]
     new: dict[str, str] = {}  # 搜索找到、还不认识的 board 名 → 公司名
@@ -124,13 +126,15 @@ def discover_boards(
         else:
             msg = no_boards if searcher is None else not_found
         return SiteReport(sid, "skipped", message=msg)
-    picked = filter_leads(leads, prefs, limit, exclude)
+    picked = filter_leads(leads, prefs, limit, {*exclude, *old})
     msg = tr(
         "查了 {v} 个公司 board，共 {v2} 个职位，职称与地点相符 {v3} 个。",
         v=len(base) + len(added),
         v2=len(leads),
         v3=len(picked),
     )
+    if seen := sum(1 for lead in leads if clean_url(lead.url) in old):
+        msg += " " + tr("另有 {n} 个之前的批次已看过，略过。", n=seen)
     if added:
         msg = tr("搜索找到 {n} 家新公司。", n=len(added)) + " " + msg
     if note:
@@ -155,6 +159,10 @@ def discover_site(
     sid, limit = site["id"], site["max_results"]
     if site["access_method"] == "paste_only":
         return SiteReport(sid, "skipped", message=tr("这个网站需要登录，只支援贴网址 / JD。"))
+    old: set[str] = set()
+    if run_id:
+        with get_sessionmaker()() as db:
+            old = seen_before_urls(db, run_id)
     if site["access_method"] == "browser":
         with get_sessionmaker()() as db:
             enabled = browser_enabled(db)
@@ -162,7 +170,7 @@ def discover_site(
             return SiteReport(
                 sid, "skipped", message=tr("登录浏览器没有开启：请到设定页开启，或把这个网站改回网页搜索。")
             )
-        return browser_leads(run_id, site, prefs, exclude)
+        return browser_leads(run_id, site, prefs, exclude, old)
     if sid not in SITE_RULES:
         return SiteReport(sid, "skipped", message=tr("这个网站还没有搜索规则。"))
     with get_sessionmaker()() as db:
@@ -173,13 +181,17 @@ def discover_site(
             ).all()
             known = [(c.ats_board_token, c.display_name) for c in boards]
     if site["access_method"] == "ats_api":
-        return discover_boards(site, prefs, exclude, searcher, known, part)
+        return discover_boards(site, prefs, exclude, searcher, known, part, old)
     if searcher is None:
         return SiteReport(sid, "skipped", message=label)
     try:
         report = searcher.search_site(sid, site["name"], prefs, limit, exclude)
     except LLMError as exc:
         return SiteReport(sid, "failed", message=tr("搜索失败：{exc}", exc=exc))
+    fresh = [lead for lead in report.leads if clean_url(lead.url) not in old]
+    if len(fresh) < len(report.leads):
+        note = tr("另有 {n} 个之前的批次已看过，略过。", n=len(report.leads) - len(fresh))
+        report = replace(report, leads=fresh, message=" ".join(m for m in (report.message, note) if m))
     return report
 
 
@@ -295,7 +307,7 @@ def process(state: SearchState) -> dict:
 
     def rediscover(site: dict[str, Any]) -> SiteReport:
         try:
-            return discover_site(site, prefs, seen)
+            return discover_site(site, prefs, seen, run_id=run_id)
         except Exception:  # noqa: BLE001  补搜失败不影响已经找到的职位
             return SiteReport(site["id"], "failed")
 
@@ -333,7 +345,7 @@ def process(state: SearchState) -> dict:
                     size = min(workers, target - len(kept), cap - checked, len(queue))
                     done = run_all(pool, work, [queue.popleft() for _ in range(size)])
                     results += done
-                    checked += size
+                    checked += sum(1 for r in done if r.outcome != "duplicate")  # 之前看过的不占总上限
                     kept |= {r.job_id for r in done if r.outcome == "kept" and r.job_id}
                     progress.set_kept(run_id, len(kept))
                     continue

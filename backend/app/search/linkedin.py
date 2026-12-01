@@ -50,8 +50,13 @@ def parse_card(job_id: str, text: str) -> Lead:
 
 
 def browser_leads(
-    run_id: str | None, site: dict[str, Any], prefs: JobPreferences, exclude: Collection[str] = ()
+    run_id: str | None,
+    site: dict[str, Any],
+    prefs: JobPreferences,
+    exclude: Collection[str] = (),
+    old: Collection[str] = (),
 ) -> SiteReport:
+    """exclude：这次已经找到的网址（有就是补搜）；old：之前批次看过的网址，不占名额。"""
     sid = site["id"]
     if exclude:
         # shortcut: 新版搜索页的翻页参数还没实测，补搜不再搜 LinkedIn；常搜不够时再加翻页
@@ -77,7 +82,7 @@ def browser_leads(
     if status == "ok" and not cards:
         # 不能静静地当成「没有职位」：LinkedIn 改版时这里最先坏
         return SiteReport(sid, "failed", message=tr("LinkedIn 搜索页里找不到职位卡，页面结构可能改了。"))
-    leads = filter_leads([parse_card(i, t) for i, t in cards.items()], prefs, site["max_results"], exclude)
+    leads = filter_leads([parse_card(i, t) for i, t in cards.items()], prefs, site["max_results"], {*exclude, *old})
     if status != "ok" and leads:
         status = "partial"  # 被挡住之前找到的照样处理
     msg = tr(

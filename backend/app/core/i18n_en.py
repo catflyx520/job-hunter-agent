@@ -168,6 +168,7 @@ EN: dict[str, str] = {
     "来自求职网站页面": "from a job board page",
     "查了 {v} 个公司 board，共 {v2} 个职位，职称与地点相符 {v3} 个。": "Checked {v} company boards with {v2} jobs; {v3} match on title and location.",
     "搜索找到 {n} 家新公司。": "Search found {n} new companies.",
+    "另有 {n} 个之前的批次已看过，略过。": "Skipped {n} more seen in earlier runs.",
     "搜索新公司失败：{exc}": "Searching for new companies failed: {exc}",
     "搜索没有找到使用 {name} 的公司。": "Search found no companies that use {name}.",
     "职位页转到了别的页面（多半已下架）": "The job page redirects elsewhere (most likely closed)",

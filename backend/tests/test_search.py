@@ -245,7 +245,7 @@ def test_search_run_end_to_end(search_client):
     assert detail["verification_source"] == "ats_api" and detail["company"]["display_name"] == "Acmeco"
 
 
-def test_second_run_marks_duplicates_and_keeps_first_batch(search_client):
+def test_second_run_skips_jobs_seen_before_and_keeps_first_batch(search_client):
     c = search_client
     first = c.post("/api/search-runs", json={}).json()["id"]
     before = c.get(f"/api/search-runs/{first}").json()
@@ -254,9 +254,10 @@ def test_second_run_marks_duplicates_and_keeps_first_batch(search_client):
     second = c.post("/api/search-runs", json={}).json()["id"]
     assert second.endswith("-B")
     run = c.get(f"/api/search-runs/{second}").json()
-    assert {j["outcome"] for j in run["jobs"]} == {"duplicate"}
-    assert len(run["jobs"]) == 3
-    # 已知网址不再读取；只有之前被挡住的那一页会再试一次
+    assert run["status"] == "completed" and run["jobs"] == []  # 看过的不再处理，也不占名额
+    gh = next(s for s in run["sites"] if s["site_id"] == "greenhouse")
+    assert "1 个之前的批次已看过" in gh["message"]
+    # 只有之前被挡住的那一页（没算看过）会再试一次
     assert c.fetched == ["https://linkedin.com/jobs/view/2222222222"]
 
     after = c.get(f"/api/search-runs/{first}").json()
@@ -492,6 +493,29 @@ def test_excluded_jobs_do_not_count_toward_target(monkeypatch):
     assert [r.outcome for r in out["results"]].count("kept") == 2
     assert [r.url for r in out["results"] if r.outcome == "not_needed"] == ["https://a/5"]
     assert excludes == []  # 够了就不再搜
+
+
+def test_duplicates_do_not_use_up_the_total_limit(monkeypatch):
+    outcomes = {"https://a/1": "duplicate", "https://a/2": "duplicate", "https://a/3": "kept"}
+    processed, _, out = _graph_process(monkeypatch, outcomes, list(outcomes), target=1, cap=1)
+    assert processed == list(outcomes)
+    assert [r.outcome for r in out["results"]].count("kept") == 1
+
+
+def test_known_boards_skip_jobs_seen_in_earlier_runs(monkeypatch):
+    """每个网站只取前几个：之前批次看过的先拿掉，名额才留给新职位。"""
+    import app.graphs.search as g
+
+    board = [
+        sites.Lead("greenhouse", f"https://job-boards.greenhouse.io/acme/jobs/{i}", title="Backend Engineer", location="Remote")
+        for i in range(5)
+    ]  # fmt: skip
+    monkeypatch.setattr(g, "board_leads", lambda sid, token, company: board)
+    prefs = JobPreferences(target_roles=["Backend Engineer"], locations=["Remote"])
+    old = {board[0].url, board[1].url}
+    report = g.discover_boards({**GREENHOUSE, "max_results": 2}, prefs, (), None, [("acme", "Acme")], "known", old)
+    assert [lead.url for lead in report.leads] == [board[2].url, board[3].url]
+    assert "2 个之前的批次已看过" in report.message
 
 
 def test_searches_again_when_leads_run_out(monkeypatch):

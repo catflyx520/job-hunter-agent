@@ -50,6 +50,17 @@ def _seen_before(db: Session, job_id, run_id: str) -> bool:
     )
 
 
+def seen_before_urls(db: Session, run_id: str) -> set[str]:
+    """更早的批次已经处理过的职位网址：挑线索时先拿掉，名额才留给新职位。读不到的页面没记进批次，下次会再试。"""
+    rows = db.scalars(
+        select(JobSource.url)
+        .join(SearchRunJob, SearchRunJob.job_id == JobSource.job_id)
+        .where(SearchRunJob.run_id != run_id)
+        .distinct()
+    )
+    return {clean_url(u) for u in rows}
+
+
 def _existing_by_url(db: Session, lead: Lead) -> Job | None:
     src = db.scalar(select(JobSource).where(JobSource.url.in_([lead.url, clean_url(lead.url)])))
     if src is None and lead.site_job_id:
