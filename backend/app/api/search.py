@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.jobs import _summary
+from app.api.jobs import _summaries
 from app.core.db import get_db
 from app.core.i18n import tr
 from app.core.security import encrypt_secret, last4
@@ -263,7 +263,8 @@ def get_run(run_id: str, db: Session = Depends(get_db)):
     ).all()
     prefs, _ = load_preferences(db)
     jobs = []
-    for rj, job in rows:
+    summaries = _summaries(db, [job for _, job in rows])
+    for (rj, job), summary in zip(rows, summaries, strict=True):
         # 排除规则按目前的求职需求重算：改了身份（例如改成 OPT）后，旧批次也立刻反映
         outcome, codes = rj.outcome, rj.exclusion_reasons or []
         if outcome != "duplicate":
@@ -271,7 +272,7 @@ def get_run(run_id: str, db: Session = Depends(get_db)):
             outcome, codes = ("excluded" if live.excluded else "kept"), live.reasons
         jobs.append(
             RunJobOut(
-                **_summary(db, job),
+                **summary,
                 outcome=outcome,
                 exclusion_reasons=[{"code": c, "label": REASON_LABELS.get(c, c)} for c in codes],
             )

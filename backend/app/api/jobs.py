@@ -6,7 +6,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import get_settings
 from app.core.db import get_db
@@ -50,34 +50,67 @@ def _latest_match(db: Session, job_id: uuid.UUID) -> JobMatch | None:
     return db.scalar(select(JobMatch).where(JobMatch.job_id == job_id).order_by(JobMatch.created_at.desc()).limit(1))
 
 
-def _application(db: Session, job_id: uuid.UUID) -> dict:
-    row = db.execute(
-        select(Application.status, Application.applied_at, func.max(ApplicationEvent.at).label("status_at"))
-        .outerjoin(ApplicationEvent, ApplicationEvent.application_id == Application.id)
-        .where(Application.job_id == job_id)
-        .group_by(Application.id)
-    ).first()
-    if row is None:
-        return {"application_status": None, "applied_at": None, "status_at": None}
-    return {"application_status": row.status, "applied_at": row.applied_at, "status_at": row.status_at}
-
-
 def _summary(db: Session, job: Job) -> dict:
-    m = _latest_match(db, job.id)
-    st = db.get(CompanySponsorStatus, job.company_id)
-    prefs, _ = load_preferences(db)
-    return {
-        **{k: getattr(job, k) for k in JobSummary.model_fields if hasattr(job, k) and k != "company"},
-        "company": CompanyOut.model_validate(job.company),
-        "score": m.score if m else None,
-        "recommendation": m.recommendation if m else None,
-        "excluded": check_exclusions(job, prefs).excluded,
-        "sponsor_status": st.status if st else None,
-        "sponsor_h1b": bool(st.h1b_years) if st else None,
-        "sponsor_perm": bool(st.perm_years) if st else None,
-        "found_on": sorted({s.site_id for s in job.sources}),
-        **_application(db, job.id),
+    return _summaries(db, [job])[0]
+
+
+def _summaries(db: Session, jobs: list[Job]) -> list[dict]:
+    """职位清单：每种资料一次查完（一个一个查的话，上千个职位要好几千条 SQL）。"""
+    if not jobs:
+        return []
+    ids = [j.id for j in jobs]
+    # 把公司与来源一次载入到这些 Job 物件上
+    db.scalars(select(Job).where(Job.id.in_(ids)).options(selectinload(Job.company), selectinload(Job.sources))).all()
+    matches = {
+        m.job_id: m
+        for m in db.scalars(
+            select(JobMatch)
+            .where(JobMatch.job_id.in_(ids))
+            .distinct(JobMatch.job_id)
+            .order_by(JobMatch.job_id, JobMatch.created_at.desc())
+        )
     }
+    sponsors = {
+        s.company_id: s
+        for s in db.scalars(
+            select(CompanySponsorStatus).where(CompanySponsorStatus.company_id.in_({j.company_id for j in jobs}))
+        )
+    }
+    apps = {
+        r.job_id: r
+        for r in db.execute(
+            select(
+                Application.job_id,
+                Application.status,
+                Application.applied_at,
+                func.max(ApplicationEvent.at).label("status_at"),
+            )
+            .outerjoin(ApplicationEvent, ApplicationEvent.application_id == Application.id)
+            .where(Application.job_id.in_(ids))
+            .group_by(Application.id)
+        )
+    }
+    prefs, _ = load_preferences(db)
+    out = []
+    for job in jobs:
+        m, st, a = matches.get(job.id), sponsors.get(job.company_id), apps.get(job.id)
+        out.append(
+            {
+                **{k: getattr(job, k) for k in JobSummary.model_fields if hasattr(job, k) and k != "company"},
+                "company": CompanyOut.model_validate(job.company),
+                "score": m.score if m else None,
+                "recommendation": m.recommendation if m else None,
+                "excluded": check_exclusions(job, prefs).excluded,
+                "sponsor_status": st.status if st else None,
+                "sponsor_h1b": bool(st.h1b_years) if st else None,
+                "sponsor_perm": bool(st.perm_years) if st else None,
+                "found_on": sorted({s.site_id for s in job.sources}),
+                "application_status": a.status if a else None,
+                "applied_at": a.applied_at if a else None,
+                "status_at": a.status_at if a else None,
+            }
+        )
+    return out
 
 
 def _detail(db: Session, job: Job) -> JobDetail:
@@ -134,7 +167,7 @@ def list_jobs(pasted: bool = False, db: Session = Depends(get_db)):
     else:
         query = select(Job).order_by(Job.location_tier.asc().nulls_last(), Job.created_at.desc())
     jobs = db.scalars(query).all()
-    return [JobSummary(**_summary(db, j)) for j in jobs]
+    return [JobSummary(**d) for d in _summaries(db, jobs)]
 
 
 @router.get("/jobs/{job_id}", response_model=JobDetail)

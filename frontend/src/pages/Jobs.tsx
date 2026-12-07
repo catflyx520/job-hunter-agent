@@ -115,6 +115,8 @@ const VISA_FILTER: Record<VisaFilter, { label: string; test: (j: JobRow) => bool
   both: { label: t("两类均查到"), test: (j) => !!j.sponsor_h1b && !!j.sponsor_perm },
 };
 
+const PAGE_SIZE = 30;
+
 // 每个职位只属于一个分组：已删除 > 已投递 > 搜索结果（待看 / 被排除 / 之前已有）。「全部」= 除已删除以外的所有职位
 const bucketOf = (j: JobRow): Exclude<Bucket, "all"> =>
   j.application_status === "dismissed"
@@ -178,6 +180,9 @@ export default function Jobs() {
   const [visaFilter, setVisaFilter] = useState<VisaFilter>("all");
   const [sort, setSort] = useState<"place" | "score">("place");
   const [query, setQuery] = useState("");
+  // 卡片的手绘效果很重，一次画几百张要好几秒：先画一部分，按按钮再多画
+  const [shown, setShown] = useState(PAGE_SIZE);
+  useEffect(() => setShown(PAGE_SIZE), [view, bucket, visaFilter, sort, query]);
   // 已投递 / 已删除：「地点优先」换成按时间、新的在上
   const timeSorted = (bucket === "applied" || bucket === "deleted") && sort === "place";
   const [error, setError] = useState("");
@@ -517,7 +522,7 @@ export default function Jobs() {
       )}
 
       <section className="stack" aria-label={t("职位列表")}>
-        {visible.map((j) => (
+        {visible.slice(0, shown).map((j) => (
           <JobCard
             key={j.id}
             job={j}
@@ -527,6 +532,11 @@ export default function Jobs() {
             onBlacklisted={reloadJobs}
           />
         ))}
+        {visible.length > shown && (
+          <Button type="button" variant="outline" onClick={() => setShown((n) => n + PAGE_SIZE)}>
+            {t("再显示 {n} 个（还有 {rest} 个）", { n: Math.min(PAGE_SIZE, visible.length - shown), rest: visible.length - shown })}
+          </Button>
+        )}
         {(runs === null || (view === ALL_SAVED && saved === null) || (runId && run === null)) && !error && <Loading className="card" text={t("读取职位中…")} />}
         {runs && !(view === ALL_SAVED && saved === null) && !(runId && run === null) && visible.length === 0 && !active && (
           <div className="card muted">{bucket === "deleted" ? t("没有已删除的职位。") : bucket === "applied" ? t("还没有标记为已投递的职位。投完后按职位卡上的「我已投递」。") : t("没有符合筛选条件的职位。")}</div>

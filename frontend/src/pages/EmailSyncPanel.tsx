@@ -109,7 +109,7 @@ export default function EmailSyncPanel({ onChanged }: { onChanged: () => void })
       {sync?.status === "failed" && <p className="error">{sync.error}</p>}
 
       {(sync?.status === "completed" || sync?.status === "failed") && s && (
-        <details className="stack" open>
+        <details className="stack">
           <summary>
             {t("上次同步 {time}：新增 {created} 个职位、更新 {updated} 个状态、需要确认 {review} 封、忽略 {ignored} 封", {
               time: sync.finished_at ? new Date(sync.finished_at).toLocaleString() : "",

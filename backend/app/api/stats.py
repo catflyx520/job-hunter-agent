@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from app.api.jobs import _summary
+from app.api.jobs import _summaries
 from app.core.db import get_db
 from app.core.i18n import tr
 from app.jobs.exclusion import REASON_LABELS
@@ -284,4 +284,4 @@ def drill_down(
     ids = [r["job_id"] for r in _rows(db, f) if pred(r, value)][:500]
     jobs = db.scalars(select(Job).where(Job.id.in_(ids))).all() if ids else []
     order = {i: n for n, i in enumerate(ids)}
-    return [JobSummary(**_summary(db, j)) for j in sorted(jobs, key=lambda j: order[j.id])]
+    return [JobSummary(**d) for d in _summaries(db, sorted(jobs, key=lambda j: order[j.id]))]

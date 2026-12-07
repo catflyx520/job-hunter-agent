@@ -895,6 +895,7 @@ export const EN: Record<string, string> = {
   "连接 Gmail（只读）后，可以从邮件建出你自己投的职位、更新投递状态。": "Connect Gmail (read-only) to add jobs you applied to yourself and update statuses from email.",
   "连线正常：{email}": "Connection OK: {email}",
   "邮件更新": "Email updates",
+  "再显示 {n} 个（还有 {rest} 个）": "Show {n} more ({rest} left)",
   "邮箱（Gmail，只读）": "Email (Gmail, read-only)",
   "重新连接": "Reconnect",
   "需要确认（{n} 封）": "To confirm ({n})",

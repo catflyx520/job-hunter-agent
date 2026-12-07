@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.applications import _app, mark_referred
-from app.api.jobs import _summary
+from app.api.jobs import _summaries
 from app.core.db import get_db
 from app.core.i18n import tr
 from app.core.security import encrypt_secret, last4
@@ -215,7 +215,8 @@ def list_contacts(
 def get_contact(contact_id: uuid.UUID, db: Session = Depends(get_db)):
     c = _contact(db, contact_id)
     job_ids = list(dict.fromkeys(m.job_id for m in c.messages if m.job_id))
-    jobs = [JobSummary(**_summary(db, j)) for jid in job_ids if (j := db.get(Job, jid))]
+    found = [j for jid in job_ids if (j := db.get(Job, jid))]
+    jobs = [JobSummary(**d) for d in _summaries(db, found)]
     return ContactDetail(
         **_contact_out(db, c).model_dump(),
         messages=[MessageOut.model_validate(m) for m in c.messages],
