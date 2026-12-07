@@ -131,6 +131,9 @@ label:where(:not([data-slot])).cell { display: flex; flex-direction: row; align-
 
 /* 职位卡片 */
 .job-card { overflow: visible; }
+/* 手绘卡片很重：画面外的不排版、不绘制，一张卡变高时也不重画别的卡。会裁掉超出卡片的内容，所以弹出层打开时解除 */
+.job-card { content-visibility: auto; contain-intrinsic-size: auto 230px; }
+.job-card:has(.pop, dialog[open]) { content-visibility: visible; }
 .job-main { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 20px 24px 16px; }
 .job-info { flex: 1 1 420px; min-width: 0; }
 .job-title { margin: 2px 0 0; font-size: 18px; line-height: 26px; font-weight: 700; }
